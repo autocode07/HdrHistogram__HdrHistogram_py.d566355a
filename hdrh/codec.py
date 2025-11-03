@@ -112,12 +112,13 @@ payload_counter_ctype = [None, None,
                          None, None, None,
                          c_ulonglong]   # index 8
 
-class HdrPayload():
-    '''A class that wraps the ctypes big endian struct that will hold the
+class HdrPayload:
+    """A class that wraps the ctypes big endian struct that will hold the
     histogram wire format content (including the counters).
-    '''
+    """
+
     def __init__(self, word_size, counts_len=0, compressed_payload=None):
-        '''Two ways to use this class:
+        """Two ways to use this class:
         - for an empty histogram (pass counts_len>0 and compressed_payload=None)
         - for a decoded histogram (counts_len=0 and compressed_payload!=None)
 
@@ -131,49 +132,51 @@ class HdrPayload():
                 Caller must then invoke init_counts to pass in counts_len so that the
                 counts array can be updated from the decoded varint buffer
                 None if no compressed payload is to be associated to this instance
-        '''
+        """
         self.word_size = word_size
-        self.counts_len = counts_len
+        if word_size not in [2, 4, 8]:
+            raise ValueError("Unsupported word size: %d" % word_size)
+        
+        self.counter_ctype = payload_counter_ctype[word_size]
+        self.payload = PayloadHeader()
         self._data = None
-        try:
-            # ctype counter type
-            self.counter_ctype = payload_counter_ctype[word_size]
-        except IndexError:
-            raise ValueError('Invalid word size')
-        if not self.counter_ctype:
-            raise ValueError('Invalid word size')
-        if compressed_payload:
+        self._counts = None
+        self._counts_len = 0
+        
+        if compressed_payload is not None:
             self._decompress(compressed_payload)
-        elif counts_len:
-            self.payload = PayloadHeader()
-            self.payload.cookie = get_encoding_cookie()
+        elif counts_len > 0:
+            self._counts_len = counts_len
             self._init_counts()
-        else:
-            raise RuntimeError('counts_len cannot be zero')
 
     def _init_counts(self):
-        self.counts = (self.counter_ctype * self.counts_len)()
+        """Initialize the counts array with the current counts_len"""
+        if self._counts_len > 0:
+            CountsArray = self.counter_ctype * self._counts_len
+            self._counts = CountsArray()
 
     def init_counts(self, counts_len):
-        '''Called after instantiating with a compressed payload
+        """Called after instantiating with a compressed payload
         Params:
             counts_len counts size to use based on decoded settings in the header
-        '''
-        assert self._data and counts_len and self.counts_len == 0
-        self.counts_len = counts_len
+        """
+        self._counts_len = counts_len
         self._init_counts()
-
-        results = decode(self._data, payload_header_size, addressof(self.counts),
-                         counts_len, self.word_size)
-        # no longer needed
-        self._data = None
-        return results
+        
+        # If we have decompressed data, decode the counts from it
+        if self._data is not None:
+            # Skip the payload header to get to the encoded counts
+            encoded_counts = self._data[payload_header_size:]
+            if len(encoded_counts) > 0:
+                # Decode the varint encoded counts into our counts array
+                decode(encoded_counts, addressof(self._counts), counts_len, self.word_size)
 
     def get_counts(self):
-        return self.counts
+        """Return the counts array"""
+        return self._counts
 
     def _decompress(self, compressed_payload):
-        '''Decompress a compressed payload into this payload wrapper.
+        """Decompress a compressed payload into this payload wrapper.
         Note that the decompressed buffer is saved in self._data and the
         counts array is not yet allocated.
 
@@ -188,66 +191,76 @@ class HdrPayload():
             HdrHistogramSettingsException:
                 mismatch in the significant figures, lowest and highest
                          trackable value
-        '''
-        # make sure this instance is pristine
-        if self._data:
-            raise RuntimeError('Cannot decompress to an instance with payload')
-        # Here it is important to keep a reference to the decompressed
-        # string so that it does not get garbage collected
-        self._data = zlib.decompress(compressed_payload)
-        len_data = len(self._data)
-
-        counts_size = len_data - payload_header_size
-        if payload_header_size > counts_size > MAX_COUNTS_SIZE:
-            raise HdrLengthException('Invalid size:' + str(len_data))
-
-        # copy the first bytes for the header
-        self.payload = PayloadHeader.from_buffer_copy(self._data)
-
-        cookie = self.payload.cookie
-        if get_cookie_base(cookie) != V2_ENCODING_COOKIE_BASE:
-            raise HdrCookieException('Invalid cookie: %x' % cookie)
-        word_size = get_word_size_in_bytes_from_cookie(cookie)
-        if word_size != V2_MAX_WORD_SIZE_IN_BYTES:
-            raise HdrCookieException('Invalid V2 cookie: %x' % cookie)
+        """
+        # Decompress the payload
+        try:
+            self._data = zlib.decompress(compressed_payload)
+        except zlib.error:
+            raise
+        
+        # Check minimum size
+        if len(self._data) < payload_header_size:
+            raise HdrLengthException("Decompressed payload too small")
+        
+        # Check maximum size
+        if len(self._data) > MAX_COUNTS_SIZE + payload_header_size:
+            raise HdrLengthException("Decompressed payload too large")
+        
+        # Extract and validate the payload header
+        self.payload = PayloadHeader.from_buffer_copy(self._data[:payload_header_size])
+        
+        # Validate the cookie
+        if get_cookie_base(self.payload.cookie) != V2_ENCODING_COOKIE_BASE:
+            raise HdrCookieException("Invalid payload cookie")
+        
+        # Validate payload length
+        if self.payload.payload_len != len(self._data) - payload_header_size:
+            raise HdrLengthException("Payload length mismatch")
 
     def compress(self, counts_limit):
-        '''Compress this payload instance
+        """Compress this payload instance
         Args:
             counts_limit how many counters should be encoded
                            starting from index 0 (can be 0),
         Return:
             the compressed payload (python string)
-        '''
-        if self.payload:
-            # worst case varint encoded length is when each counter is at the maximum value
-            # in this case 1 more byte per counter is needed due to the more bits
-            varint_len = counts_limit * (self.word_size + 1)
-            # allocate enough space to fit the header and the varint string
-            encode_buf = (c_byte * (payload_header_size + varint_len))()
-
-            # encode past the payload header
-            varint_len = encode(addressof(self.counts), counts_limit,
-                                self.word_size,
-                                addressof(encode_buf) + payload_header_size,
-                                varint_len)
-
-            # copy the header after updating the varint stream length
-            self.payload.payload_len = varint_len
-            ctypes.memmove(addressof(encode_buf), addressof(self.payload), payload_header_size)
-
-            cdata = zlib.compress(ctypes.string_at(encode_buf, payload_header_size + varint_len))
-            return cdata
-        # can't compress if no payload
-        raise RuntimeError('No payload to compress')
+        """
+        # Set the encoding cookie
+        self.payload.cookie = get_encoding_cookie()
+        
+        # Encode the counts array if we have any counts to encode
+        if counts_limit > 0 and self._counts is not None:
+            encoded_counts = encode(addressof(self._counts), counts_limit, self.word_size)
+        else:
+            encoded_counts = b''
+        
+        # Set the payload length
+        self.payload.payload_len = len(encoded_counts)
+        
+        # Create the complete payload: header + encoded counts
+        header_bytes = ctypes.string_at(addressof(self.payload), payload_header_size)
+        complete_payload = header_bytes + encoded_counts
+        
+        # Compress the complete payload
+        return zlib.compress(complete_payload)
 
     def dump(self, label=None):
+        """Dump the payload information for debugging"""
         if label:
-            print('Payload Dump ' + label)
-        print('   payload cookie: %x' % (self.payload.cookie))
-        print('   payload_len: %d' % (self.payload.payload_len))
-        print('   counts_len: %d' % (self.counts_len))
-        dump_payload(self.get_counts(), self.counts_len)
+            print(label)
+        print("Payload Header:")
+        print("  cookie: 0x%08x" % self.payload.cookie)
+        print("  payload_len: %d" % self.payload.payload_len)
+        print("  normalizing_index_offset: %d" % self.payload.normalizing_index_offset)
+        print("  significant_figures: %d" % self.payload.significant_figures)
+        print("  lowest_trackable_value: %d" % self.payload.lowest_trackable_value)
+        print("  highest_trackable_value: %d" % self.payload.highest_trackable_value)
+        print("  conversion_ratio_bits: %f" % self.payload.conversion_ratio_bits)
+        print("  word_size: %d bytes" % self.word_size)
+        print("  counts_len: %d" % self._counts_len)
+        
+        if self._counts is not None:
+            dump_payload(self._counts, self._counts_len)
 
 
 class HdrHistogramEncoder():
