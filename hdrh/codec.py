@@ -60,7 +60,7 @@ def get_word_size_in_bytes_from_cookie(cookie):
     if (get_cookie_base(cookie) == V2_ENCODING_COOKIE_BASE) or \
        (get_cookie_base(cookie) == V2_COMPRESSION_COOKIE_BASE):
         return V2_MAX_WORD_SIZE_IN_BYTES
-    return (cookie & 0xf0) >> 4
+    return (cookie & 0xf0) << 4
 
 def get_encoding_cookie():
     # LSBit of wordsize byte indicates TLZE Encoding
