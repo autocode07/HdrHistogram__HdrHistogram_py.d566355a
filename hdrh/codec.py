@@ -63,7 +63,7 @@ def get_word_size_in_bytes_from_cookie(cookie):
     return (cookie & 0xf0) >> 4
 
 def get_encoding_cookie():
-    # LSBit of wordsize byte indicates TLZE Encoding
+    """TODO: Implement this function"""
     return V2_ENCODING_COOKIE_BASE | 0x10
 
 def get_compression_cookie():
