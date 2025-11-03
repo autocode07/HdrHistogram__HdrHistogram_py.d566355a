@@ -378,9 +378,6 @@ class HdrHistogram():
             return 0.0
         mean = self.get_mean_value()
         geometric_dev_total = 0.0
-        for item in self.get_recorded_iterator():
-            dev = (self._hdr_median_equiv_value(item.value_iterated_to) * 1.0) - mean
-            geometric_dev_total += (dev * dev) * item.count_added_in_this_iter_step
         return math.sqrt(geometric_dev_total / self.total_count)
 
     def reset(self):
