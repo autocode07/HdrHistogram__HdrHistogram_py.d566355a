@@ -173,7 +173,7 @@ class HdrPayload():
         return self.counts
 
     def _decompress(self, compressed_payload):
-        '''Decompress a compressed payload into this payload wrapper.
+        """Decompress a compressed payload into this payload wrapper.
         Note that the decompressed buffer is saved in self._data and the
         counts array is not yet allocated.
 
@@ -188,28 +188,33 @@ class HdrPayload():
             HdrHistogramSettingsException:
                 mismatch in the significant figures, lowest and highest
                          trackable value
-        '''
-        # make sure this instance is pristine
-        if self._data:
-            raise RuntimeError('Cannot decompress to an instance with payload')
-        # Here it is important to keep a reference to the decompressed
-        # string so that it does not get garbage collected
-        self._data = zlib.decompress(compressed_payload)
-        len_data = len(self._data)
-
-        counts_size = len_data - payload_header_size
-        if payload_header_size > counts_size > MAX_COUNTS_SIZE:
-            raise HdrLengthException('Invalid size:' + str(len_data))
-
-        # copy the first bytes for the header
-        self.payload = PayloadHeader.from_buffer_copy(self._data)
-
-        cookie = self.payload.cookie
-        if get_cookie_base(cookie) != V2_ENCODING_COOKIE_BASE:
-            raise HdrCookieException('Invalid cookie: %x' % cookie)
-        word_size = get_word_size_in_bytes_from_cookie(cookie)
-        if word_size != V2_MAX_WORD_SIZE_IN_BYTES:
-            raise HdrCookieException('Invalid V2 cookie: %x' % cookie)
+        """
+        # Decompress the payload
+        decompressed_data = zlib.decompress(compressed_payload)
+    
+        # Check minimum size for payload header
+        if len(decompressed_data) < payload_header_size:
+            raise HdrLengthException('Decompressed payload too short for header')
+    
+        # Check maximum size limit
+        if len(decompressed_data) > MAX_COUNTS_SIZE + payload_header_size:
+            raise HdrLengthException('Decompressed payload too large')
+    
+        # Extract the payload header
+        self.payload = PayloadHeader.from_buffer_copy(decompressed_data[:payload_header_size])
+    
+        # Validate the cookie
+        if get_cookie_base(self.payload.cookie) != V2_ENCODING_COOKIE_BASE:
+            raise HdrCookieException()
+    
+        # Validate payload length
+        expected_total_len = payload_header_size + self.payload.payload_len
+        if len(decompressed_data) != expected_total_len:
+            raise HdrLengthException('Payload length mismatch: expected %d, got %d' % 
+                                    (expected_total_len, len(decompressed_data)))
+    
+        # Store the decompressed data for later processing
+        self._data = decompressed_data
 
     def compress(self, counts_limit):
         '''Compress this payload instance
