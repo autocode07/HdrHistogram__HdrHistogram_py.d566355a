@@ -334,6 +334,8 @@ class HdrHistogramEncoder():
                 in case of zlib decompression error
         '''
         if b64_wrap:
+            cpayload = encoded_histogram
+        else:
             b64decode = base64.b64decode(encoded_histogram)
             # this string has 2 parts in it: the header (raw) and the payload (compressed)
             b64dec_len = len(b64decode)
@@ -351,8 +353,6 @@ class HdrHistogramEncoder():
             # could not find a way to do otherwise since zlib.decompress()
             # expects a string (and does not like a buffer or a memoryview object)
             cpayload = b64decode[ext_header_size:]
-        else:
-            cpayload = encoded_histogram
         hdr_payload = HdrPayload(8, compressed_payload=cpayload)
         return hdr_payload
 
