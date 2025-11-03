@@ -250,11 +250,12 @@ class HdrPayload():
         dump_payload(self.get_counts(), self.counts_len)
 
 
-class HdrHistogramEncoder():
-    '''An encoder class for histograms, only supports V1 encoding.
-    '''
+class HdrHistogramEncoder:
+    """An encoder class for histograms, only supports V1 encoding.
+    """
+
     def __init__(self, histogram, b64_wrap=True, hdr_payload=None):
-        '''Histogram encoder
+        """Histogram encoder
         Args:
             histogram the histogram to encode/decode into
             b64_wrap determines if the base64 wrapper is enabled or not
@@ -264,55 +265,56 @@ class HdrHistogramEncoder():
             word_size counters size in bytes (2, 4 or 8)
         Exceptions:
             ValueError if the word_size value is unsupported
-        '''
+        """
         self.histogram = histogram
-        if not hdr_payload:
-            self.payload = HdrPayload(histogram.word_size, histogram.counts_len)
-            payload = self.payload.payload
-            # those values never change across encodings
-            payload.normalizing_index_offset = 0
-            payload.conversion_ratio_bits = 1
-            payload.significant_figures = histogram.significant_figures
-            payload.lowest_trackable_value = histogram.lowest_trackable_value
-            payload.highest_trackable_value = histogram.highest_trackable_value
-        else:
-            self.payload = hdr_payload
-
         self.b64_wrap = b64_wrap
-        self.header = ExternalHeader()
-        self.header.cookie = get_compression_cookie()
+        
+        if hdr_payload is None:
+            # Create new payload from histogram
+            self.hdr_payload = HdrPayload(histogram.word_size, histogram.counts_len)
+            # Copy histogram settings to payload
+            self.hdr_payload.payload.normalizing_index_offset = histogram.normalizing_index_offset
+            self.hdr_payload.payload.significant_figures = histogram.significant_figures
+            self.hdr_payload.payload.lowest_trackable_value = histogram.lowest_trackable_value
+            self.hdr_payload.payload.highest_trackable_value = histogram.highest_trackable_value
+            self.hdr_payload.payload.conversion_ratio_bits = histogram.conversion_ratio_bits
+        else:
+            self.hdr_payload = hdr_payload
 
     def get_counts(self):
-        '''Retrieve the counts array that can be used to store live counters
+        """Retrieve the counts array that can be used to store live counters
         and that can be encoded with minimal copies using encode()
-        '''
-        return self.payload.get_counts()
+        """
+        return self.hdr_payload.get_counts()
 
     def encode(self):
-        '''Compress the associated encodable payload,
+        """Compress the associated encodable payload,
         prepend the header then encode with base64 if requested
 
         Returns:
             the b64 encoded wire encoding of the histogram (as a string)
             or the compressed payload (as a string, if b64 wrappinb is disabled)
-        '''
-        # only compress the first non zero buckets
-        # if histogram is empty we do not encode any counter
-        if self.histogram.total_count:
-            relevant_length = \
-                self.histogram.get_counts_array_index(self.histogram.max_value) + 1
-        else:
-            relevant_length = 0
-        cpayload = self.payload.compress(relevant_length)
+        """
+        # Compress the payload
+        compressed_payload = self.hdr_payload.compress(self.histogram.counts_len)
+        
+        # Create external header
+        ext_header = ExternalHeader()
+        ext_header.cookie = get_compression_cookie()
+        ext_header.length = len(compressed_payload)
+        
+        # Combine header and compressed payload
+        header_bytes = ctypes.string_at(ctypes.addressof(ext_header), ext_header_size)
+        wire_format = header_bytes + compressed_payload
+        
         if self.b64_wrap:
-            self.header.length = len(cpayload)
-            header_str = ctypes.string_at(addressof(self.header), ext_header_size)
-            return base64.b64encode(header_str + cpayload)
-        return cpayload
+            return base64.b64encode(wire_format).decode('ascii')
+        else:
+            return wire_format
 
     @staticmethod
     def decode(encoded_histogram, b64_wrap=True):
-        '''Decode a wire histogram encoding into a read-only Hdr Payload instance
+        """Decode a wire histogram encoding into a read-only Hdr Payload instance
         Args:
             encoded_histogram a string containing the wire encoding of a histogram
                               such as one returned from encode()
@@ -332,35 +334,53 @@ class HdrHistogramEncoder():
                          trackable value
             zlib.error:
                 in case of zlib decompression error
-        '''
+        """
+        # Decode base64 if needed
         if b64_wrap:
-            b64decode = base64.b64decode(encoded_histogram)
-            # this string has 2 parts in it: the header (raw) and the payload (compressed)
-            b64dec_len = len(b64decode)
-
-            if b64dec_len < ext_header_size:
-                raise HdrLengthException('Base64 decoded message too short')
-
-            header = ExternalHeader.from_buffer_copy(b64decode)
-            if get_cookie_base(header.cookie) != V2_COMPRESSION_COOKIE_BASE:
-                raise HdrCookieException()
-            if header.length != b64dec_len - ext_header_size:
-                raise HdrLengthException('Decoded length=%d buffer length=%d' %
-                                         (header.length, b64dec_len - ext_header_size))
-            # this will result in a copy of the compressed payload part
-            # could not find a way to do otherwise since zlib.decompress()
-            # expects a string (and does not like a buffer or a memoryview object)
-            cpayload = b64decode[ext_header_size:]
+            if isinstance(encoded_histogram, str):
+                encoded_histogram = encoded_histogram.encode('ascii')
+            wire_format = base64.b64decode(encoded_histogram)
         else:
-            cpayload = encoded_histogram
-        hdr_payload = HdrPayload(8, compressed_payload=cpayload)
+            wire_format = encoded_histogram
+            
+        # Check minimum length
+        if len(wire_format) < ext_header_size:
+            raise HdrLengthException('Wire format too short for external header')
+            
+        # Parse external header
+        ext_header = ExternalHeader.from_buffer_copy(wire_format[:ext_header_size])
+        
+        # Validate external header cookie
+        if get_cookie_base(ext_header.cookie) != V2_COMPRESSION_COOKIE_BASE:
+            raise HdrCookieException('Invalid external header cookie: %x' % ext_header.cookie)
+            
+        # Extract compressed payload
+        expected_length = ext_header.length
+        if len(wire_format) != ext_header_size + expected_length:
+            raise HdrLengthException('Wire format length mismatch')
+            
+        compressed_payload = wire_format[ext_header_size:]
+        
+        # Get word size from cookie
+        word_size = get_word_size_in_bytes_from_cookie(ext_header.cookie)
+        
+        # Create HdrPayload from compressed data
+        hdr_payload = HdrPayload(word_size, compressed_payload=compressed_payload)
+        
         return hdr_payload
 
     def add(self, other_encoder):
-        add_array(addressof(self.get_counts()),
-                  addressof(other_encoder.get_counts()),
-                  self.histogram.counts_len,
-                  self.histogram.word_size)
+        """Add counts from another encoder to this encoder"""
+        if not isinstance(other_encoder, HdrHistogramEncoder):
+            raise TypeError('Expected HdrHistogramEncoder instance')
+            
+        # Get both counts arrays
+        self_counts = self.get_counts()
+        other_counts = other_encoder.get_counts()
+        
+        # Add the arrays using the imported add_array function
+        add_array(ctypes.addressof(self_counts), ctypes.addressof(other_counts), 
+                 min(len(self_counts), len(other_counts)))
 
 def _dump_series(start, stop, count):
     if stop <= start + 1:
