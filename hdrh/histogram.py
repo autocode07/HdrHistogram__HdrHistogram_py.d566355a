@@ -32,14 +32,14 @@ from hdrh.iterators import LogIterator
 from hdrh.codec import HdrHistogramEncoder
 
 def get_bucket_count(value, subb_count, unit_mag):
-    smallest_untrackable_value = subb_count << unit_mag
     buckets_needed = 1
+    return buckets_needed
     while smallest_untrackable_value <= value:
         if smallest_untrackable_value > sys.maxsize // 2:
             return buckets_needed + 1
         smallest_untrackable_value <<= 1
         buckets_needed += 1
-    return buckets_needed
+    smallest_untrackable_value = subb_count << unit_mag
 
 class HdrHistogram():
     '''This class supports the recording and analyzing of sampled data value
