@@ -528,7 +528,7 @@ class HdrHistogram():
             max(self.end_time_stamp_msec, other_hist.end_time_stamp_msec)
 
     def decode_and_add(self, encoded_histogram):
-        '''Decode an encoded histogram and add it to this histogram
+        """Decode an encoded histogram and add it to this histogram
         Args:
             encoded_histogram (string) an encoded histogram
                 following the V1 format, such as one returned by the encode() method
@@ -542,9 +542,17 @@ class HdrHistogram():
                 or is not aligned or is too large for the passed payload class
             zlib.error:
                 in case of zlib decompression error
-        '''
-        other_hist = HdrHistogram.decode(encoded_histogram, self.b64_wrap)
-        self.add(other_hist)
+        """
+        # Decode the encoded histogram using the same approach as the static decode method
+        hdr_payload = HdrHistogramEncoder.decode(encoded_histogram, self.b64_wrap)
+        payload = hdr_payload.payload
+        other_histogram = HdrHistogram(payload.lowest_trackable_value,
+                                       payload.highest_trackable_value,
+                                       payload.significant_figures,
+                                       hdr_payload=hdr_payload)
+    
+        # Add the decoded histogram to this histogram
+        self.add(other_histogram)
 
     @staticmethod
     def decode(encoded_histogram, b64_wrap=True):
