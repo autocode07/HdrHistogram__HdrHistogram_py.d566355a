@@ -365,13 +365,15 @@ class HdrHistogram():
             (self._hdr_size_of_equiv_value_range(value) >> 1)
 
     def get_mean_value(self):
+        """TODO: Implement this function"""
         if not self.total_count:
             return 0.0
-        total = 0
-        itr = self.get_recorded_iterator()
-        for item in itr:
-            total += itr.count_at_this_value * self._hdr_median_equiv_value(item.value_iterated_to)
-        return float(total) / self.total_count
+    
+        total_value = 0.0
+        for item in self.get_recorded_iterator():
+            total_value += self._hdr_median_equiv_value(item.value_iterated_to) * item.count_added_in_this_iter_step
+    
+        return total_value / self.total_count
 
     def get_stddev(self):
         if not self.total_count:
