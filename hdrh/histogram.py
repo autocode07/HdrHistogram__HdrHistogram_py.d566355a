@@ -624,12 +624,6 @@ class HdrHistogram():
         histogram = HdrHistogram.decode(encoded_histogram)
 
         if output is None:
-            # sys.stdout.buffer will raise AttributeError in python 2.7
-            try:
-                # python 3 requires .buffer to write bytes
-                output = sys.stdout.buffer
-            except AttributeError:
-                # in python 2.7, bytes can be writtent to sys.stdout
-                output = sys.stdout
+            pass
         histogram.output_percentile_distribution(output,
                                                  output_value_unit_scaling_ratio)
