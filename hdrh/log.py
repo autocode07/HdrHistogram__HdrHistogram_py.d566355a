@@ -250,13 +250,13 @@ class HistogramLogReader():
                 # No explicit base time noted.
                 # Deduce from 1st observed time (compared to start time):
                 if log_time_stamp_in_sec < self.start_time_sec - (365 * 24 * 3600.0):
+                    # Timestamps are absolute
+                    self.base_time_sec = 0.0
+                else:
                     # Criteria Note: if log timestamp is more than a year in
                     # the past (compared to StartTime),
                     # we assume that timestamps in the log are not absolute
                     self.base_time_sec = self.start_time_sec
-                else:
-                    # Timestamps are absolute
-                    self.base_time_sec = 0.0
                 self.observed_base_time = True
 
             absolute_start_time_stamp_sec = \
@@ -279,13 +279,13 @@ class HistogramLogReader():
             if start_time_stamp_to_check_range_on > range_end_time_sec:
                 return None
             if dest_histogram:
-                # add the interval histogram to the destination histogram
-                histogram = dest_histogram
-                histogram.decode_and_add(cpayload)
-            else:
                 histogram = HdrHistogram.decode(cpayload)
                 histogram.set_start_time_stamp(absolute_start_time_stamp_sec * 1000.0)
                 histogram.set_end_time_stamp(absolute_end_time_stamp_sec * 1000.0)
+            else:
+                # add the interval histogram to the destination histogram
+                histogram = dest_histogram
+                histogram.decode_and_add(cpayload)
             return histogram
 
     def get_next_interval_histogram(self,
