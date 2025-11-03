@@ -347,8 +347,6 @@ class HdrHistogram():
         return self.get_highest_equivalent_value(self.max_value)
 
     def get_min_value(self):
-        if self.counts[0] > 0 or self.total_count == 0:
-            return 0
         if sys.maxsize == self.min_value:
             return sys.maxsize
         return self.get_lowest_equivalent_value(self.min_value)
