@@ -376,12 +376,18 @@ class HdrHistogram():
     def get_stddev(self):
         if not self.total_count:
             return 0.0
+    
         mean = self.get_mean_value()
-        geometric_dev_total = 0.0
-        for item in self.get_recorded_iterator():
-            dev = (self._hdr_median_equiv_value(item.value_iterated_to) * 1.0) - mean
-            geometric_dev_total += (dev * dev) * item.count_added_in_this_iter_step
-        return math.sqrt(geometric_dev_total / self.total_count)
+        variance_sum = 0.0
+    
+        itr = self.get_recorded_iterator()
+        for item in itr:
+            value = self._hdr_median_equiv_value(item.value_iterated_to)
+            deviation = value - mean
+            variance_sum += itr.count_at_this_value * (deviation * deviation)
+    
+        variance = variance_sum / self.total_count
+        return math.sqrt(variance)
 
     def reset(self):
         '''Reset the histogram to a pristine state
