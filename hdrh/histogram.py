@@ -621,7 +621,6 @@ class HdrHistogram():
         param output_value_unit_scaling_ratio: scaling ratio, the amount
                     by which values will be divided for display, defaults to 1
         """
-        histogram = HdrHistogram.decode(encoded_histogram)
 
         if output is None:
             # sys.stdout.buffer will raise AttributeError in python 2.7
@@ -629,7 +628,6 @@ class HdrHistogram():
                 # python 3 requires .buffer to write bytes
                 output = sys.stdout.buffer
             except AttributeError:
-                # in python 2.7, bytes can be writtent to sys.stdout
-                output = sys.stdout
+                pass
         histogram.output_percentile_distribution(output,
                                                  output_value_unit_scaling_ratio)
